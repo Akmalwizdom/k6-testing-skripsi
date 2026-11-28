@@ -19,9 +19,16 @@ const DEFAULT_URLS = {
 
 export const BASE_URL = __ENV.BASE_URL || DEFAULT_URLS[TARGET_SYSTEM] || DEFAULT_URLS.nestjs;
 
-// Execution profile parameters (as per proposal: 100 VU, 60s duration, constant-vus)
-export const VUS = Number(__ENV.VUS) || 100;
+// Beban default memakai tingkat pertama; runner menetapkan 25, 50, dan 100 VU.
+export const VUS = Number(__ENV.VUS) || 25;
 export const DURATION = __ENV.DURATION || '60s';
+export const WARMUP_DURATION = __ENV.WARMUP_DURATION || '30s';
+export const RUN_ID = Number(__ENV.RUN_ID) || 1;
+export const REPEAT = Number(__ENV.REPEAT) || RUN_ID;
+export const MATRIX_ID = __ENV.MATRIX_ID || 'manual';
+export const CONDITION = __ENV.CONDITION || 'unspecified';
+export const CACHE_STATE = __ENV.CACHE_STATE || 'not-applicable';
+export const THROTTLER_STATE = __ENV.THROTTLER_STATE || 'unspecified';
 
 // Thresholds for KNF-01
 // Nilai threshold belum ditetapkan di proposal.
@@ -33,18 +40,18 @@ export const THRESHOLD_FAIL_RATE = __ENV.THRESHOLD_FAIL_RATE ? Number(__ENV.THRE
 export function buildThresholds() {
   const thresholds = {};
   if (THRESHOLD_P95_MS !== null) {
-    thresholds['http_req_duration'] = [`p(95)<${THRESHOLD_P95_MS}`];
+    thresholds['http_req_duration{phase:measure,expected_response:true}'] = [`p(95)<${THRESHOLD_P95_MS}`];
   }
   if (THRESHOLD_FAIL_RATE !== null) {
-    thresholds['http_req_failed'] = [`rate<${THRESHOLD_FAIL_RATE}`];
+    thresholds['http_req_failed{phase:measure}'] = [`rate<${THRESHOLD_FAIL_RATE}`];
   }
   return thresholds;
 }
 
-// Credentials for tests requiring authorization (admin user)
-export const ADMIN_CREDENTIALS = {
-  email: __ENV.ADMIN_EMAIL || 'testuser_1@komdigi.com',
-  password: __ENV.ADMIN_PASSWORD || 'password123',
+// Account for setup() is kept separate from the accounts exercised by login load.
+export const SETUP_CREDENTIALS = {
+  email: __ENV.SETUP_EMAIL || 'k6_setup@komdigi.com',
+  password: __ENV.SETUP_PASSWORD || 'password123',
 };
 
 // Fallback token if passed directly via CLI

@@ -1,106 +1,133 @@
 const fs = require('fs');
 const path = require('path');
 
-const RESULTS_DIR = path.resolve(__dirname, '../results');
+const RESULTS_DIR = path.resolve(process.env.K6_RESULTS_DIR || path.join(__dirname, '../results'));
 const ENDPOINTS = ['login', 'kegiatan', 'registrasi', 'scan', 'statistik'];
-const ENDPOINT_LABELS = {
-  login: 'Login',
-  kegiatan: 'Daftar kegiatan',
-  registrasi: 'Registrasi',
-  scan: 'Pemindaian QR',
-  statistik: 'Statistik',
-};
+const LABELS = { login: 'Login', kegiatan: 'Daftar kegiatan', registrasi: 'Registrasi peserta', scan: 'Scan QR', statistik: 'Statistik' };
+const METRICS = [
+  ['duration_avg_ms', 'Avg (ms)'],
+  ['duration_p95_ms', 'p95 (ms)'],
+  ['throughput_rps', 'Req/s'],
+  ['failed_rate_pct', 'Error (%)'],
+];
 
 function readResults() {
   if (!fs.existsSync(RESULTS_DIR)) return [];
-
-  const files = fs.readdirSync(RESULTS_DIR).filter((f) => f.endsWith('.json'));
-  const entries = [];
-
-  for (const file of files) {
-    try {
-      const content = JSON.parse(fs.readFileSync(path.join(RESULTS_DIR, file), 'utf8'));
-      entries.push(content);
-    } catch (e) {
-      // Abaikan file non-valid
-    }
-  }
-  return entries;
+  return fs.readdirSync(RESULTS_DIR)
+    .filter((file) => file.endsWith('.json') && file !== 'environment.json')
+    .flatMap((file) => {
+      try {
+        const json = fs.readFileSync(path.join(RESULTS_DIR, file), 'utf8').replace(/^\uFEFF/, '');
+        const value = JSON.parse(json);
+        return value.endpoint ? [value] : [];
+      } catch { return []; }
+    });
 }
 
-function aggregateMetrics(entries, system, endpoint) {
-  const matches = entries.filter((e) => e.system === system && e.endpoint === endpoint);
-  if (matches.length === 0) return null;
+function median(numbers) {
+  const sorted = numbers.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
 
-  const count = matches.length;
-  const sum = matches.reduce(
-    (acc, cur) => {
-      acc.total_requests += cur.total_requests || 0;
-      acc.throughput_rps += cur.throughput_rps || 0;
-      acc.duration_avg_ms += cur.duration_avg_ms || 0;
-      acc.duration_p95_ms += cur.duration_p95_ms || 0;
-      acc.failed_rate_pct += cur.failed_rate_pct || 0;
-      return acc;
-    },
-    { total_requests: 0, throughput_rps: 0, duration_avg_ms: 0, duration_p95_ms: 0, failed_rate_pct: 0 }
-  );
+function format(value, decimals = 2) {
+  return value === null || value === undefined ? '—' : value.toLocaleString('id-ID', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
 
+function range(entries, key) {
+  const values = entries.map((entry) => Number(entry[key])).filter(Number.isFinite);
+  if (!values.length) return '—';
+  return `${format(Math.min(...values))}–${format(Math.max(...values))}`;
+}
+
+function grouped(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const key = [entry.condition, entry.system || entry.backend, entry.endpoint, entry.vus].join('|');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  }
+  return groups;
+}
+
+function useLatestMatrix(entries) {
+  const withMatrix = entries.filter((entry) => entry.matrix_id);
+  if (!withMatrix.length) return entries;
+  const latest = withMatrix.reduce((value, entry) => String(entry.matrix_id) > String(value) ? entry.matrix_id : value, withMatrix[0].matrix_id);
+  return withMatrix.filter((entry) => entry.matrix_id === latest);
+}
+
+function medianRows(groups, condition, system, endpoint, vus) {
+  const entries = groups.get([condition, system, endpoint, vus].join('|')) || [];
   return {
-    runs: count,
-    total_requests: Math.round(sum.total_requests / count),
-    throughput_rps: Number((sum.throughput_rps / count).toFixed(1)),
-    duration_avg_ms: Number((sum.duration_avg_ms / count).toFixed(1)),
-    duration_p95_ms: Number((sum.duration_p95_ms / count).toFixed(1)),
-    failed_rate_pct: Number((sum.failed_rate_pct / count).toFixed(1)),
+    entries,
+    values: Object.fromEntries(METRICS.map(([key]) => [key, median(entries.map((entry) => Number(entry[key])))])),
   };
 }
 
-function formatNumber(num, decimals = 0) {
-  if (num === null || num === undefined) return '-';
-  return num.toLocaleString('id-ID', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
-}
-
 function main() {
-  const entries = readResults();
+  const entries = useLatestMatrix(readResults());
+  if (!entries.length) {
+    console.log(`Belum ada berkas hasil JSON pada ${RESULTS_DIR}`);
+    return;
+  }
+  const validEntries = entries.filter((entry) => entry.valid !== false && entry.k6_exit_code !== 99);
+  const groups = grouped(validEntries);
+  const levels = [...new Set(entries.map((entry) => Number(entry.vus)).filter(Number.isFinite))].sort((a, b) => a - b);
 
-  console.log('\n### Tabel 4.13 Hasil Pengujian Beban k6, 100 Virtual User, 60 Detik (Pengukuran Aktual)\n');
-  console.log('| Endpoint | Backend | Total request | Req/s | Rata-rata (ms) | p95 (ms) | Gagal (%) | Selisih rata-rata (%) |');
-  console.log('| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |');
-
-  for (const ep of ENDPOINTS) {
-    const lara = aggregateMetrics(entries, 'laravel', ep);
-    const nest = aggregateMetrics(entries, 'nestjs', ep);
-
-    let selisihRata = '-';
-    if (lara && nest && lara.duration_avg_ms > 0) {
-      const diff = ((nest.duration_avg_ms - lara.duration_avg_ms) / lara.duration_avg_ms) * 100;
-      selisihRata = `${diff > 0 ? '+' : ''}${diff.toFixed(1).replace('.', ',')}%`;
-    }
-
-    const label = ENDPOINT_LABELS[ep];
-
-    // Baris Laravel
-    if (lara) {
-      console.log(
-        `| ${label} | Sebelum (Laravel) | ${formatNumber(lara.total_requests)} | ${formatNumber(lara.throughput_rps, 1)} | ${formatNumber(lara.duration_avg_ms)} | ${formatNumber(lara.duration_p95_ms)} | ${formatNumber(lara.failed_rate_pct, 1)}% | - |`
-      );
-    } else {
-      console.log(`| ${label} | Sebelum (Laravel) | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | - |`);
-    }
-
-    // Baris NestJS
-    if (nest) {
-      console.log(
-        `| | Sesudah (NestJS) | ${formatNumber(nest.total_requests)} | ${formatNumber(nest.throughput_rps, 1)} | ${formatNumber(nest.duration_avg_ms)} | ${formatNumber(nest.duration_p95_ms)} | ${formatNumber(nest.failed_rate_pct, 1)}% | ${selisihRata} |`
-      );
-    } else {
-      console.log(`| | Sesudah (NestJS) | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | [[BELUM DIUKUR]] | ${selisihRata} |`);
+  console.log('\n### Median antar-run dan rentang min–maks');
+  console.log('| Endpoint | VU | Backend/kondisi | Run valid | Avg (ms) median [rentang] | p95 (ms) median [rentang] | Req/s median [rentang] | Error (%) median [rentang] |');
+  console.log('|---|---:|---|---:|---:|---:|---:|---:|');
+  for (const endpoint of ENDPOINTS) {
+    for (const vus of levels) {
+      for (const [system, condition] of [['laravel', 'laravel-baseline'], ['nestjs', 'nestjs-indexed'], ['laravel', 'laravel-indexed']]) {
+        const { entries: runs, values } = medianRows(groups, condition, system, endpoint, vus);
+        if (!runs.length) continue;
+        const cells = METRICS.map(([key]) => `${format(values[key])} [${range(runs, key)}]`);
+        console.log(`| ${LABELS[endpoint]} | ${vus} | ${system} / ${condition} | ${runs.length} | ${cells.join(' | ')} |`);
+      }
     }
   }
-  console.log('\n*Catatan: Rumus selisih rata-rata: `((Sesudah - Sebelum) / Sebelum) × 100%`.*\n');
+
+  console.log('\n### Selisih NestJS terhadap Laravel baseline (%)');
+  console.log('| Endpoint | VU | Metrik | Selisih |');
+  console.log('|---|---:|---|---:|');
+  for (const endpoint of ENDPOINTS) {
+    for (const vus of levels) {
+      const laravel = medianRows(groups, 'laravel-baseline', 'laravel', endpoint, vus).values;
+      const nest = medianRows(groups, 'nestjs-indexed', 'nestjs', endpoint, vus).values;
+      for (const [key, label] of METRICS) {
+        const delta = laravel[key] && nest[key] !== null ? ((nest[key] - laravel[key]) / Math.abs(laravel[key])) * 100 : null;
+        console.log(`| ${LABELS[endpoint]} | ${vus} | ${label} | ${delta === null ? '—' : `${delta > 0 ? '+' : ''}${format(delta)}%`} |`);
+      }
+    }
+  }
+
+  const curve = ['backend,condition,endpoint,vus,p95_ms,req_s'];
+  for (const [key, runs] of groups) {
+    const [condition, system, endpoint, vus] = key.split('|');
+    curve.push([system, condition, endpoint, vus, median(runs.map((entry) => Number(entry.duration_p95_ms))), median(runs.map((entry) => Number(entry.throughput_rps)))].join(','));
+  }
+  fs.writeFileSync(path.join(RESULTS_DIR, 'curve-data.csv'), `${curve.join('\n')}\n`);
+  console.log(`\nKurva tersimpan: ${path.join(RESULTS_DIR, 'curve-data.csv')}`);
+
+  const invalid = entries.filter((entry) => entry.valid === false || entry.k6_exit_code === 99);
+  const lawWarnings = [];
+  for (const entry of validEntries) {
+    const effectiveVus = Number(entry.throughput_rps) * Number(entry.duration_avg_ms) / 1000;
+    const deviation = Number(entry.vus) ? Math.abs(effectiveVus - Number(entry.vus)) / Number(entry.vus) * 100 : 0;
+    if (deviation > 20) lawWarnings.push({ entry, effectiveVus, deviation });
+  }
+  console.log('\n### Run tidak valid');
+  if (!invalid.length) console.log('Tidak ada run yang ditandai tidak valid.');
+  for (const entry of invalid) console.log(`- ${entry.system || entry.backend}/${entry.endpoint} ${entry.vus} VU run ${entry.run}: ${entry.invalid_reason || 'threshold gagal'}`);
+  console.log('\n### Pemeriksaan hukum Little (>20% dari VU konfigurasi)');
+  if (!lawWarnings.length) console.log('Tidak ada penyimpangan yang melewati 20%.');
+  for (const { entry, effectiveVus, deviation } of lawWarnings) console.log(`- ${entry.system}/${entry.endpoint} ${entry.vus} VU run ${entry.run}: efektif ${format(effectiveVus)} VU (selisih ${format(deviation)}%).`);
+  for (const [key, runs] of groups) {
+    if (runs.length !== 5) console.log(`Catatan jumlah run: ${key} memiliki ${runs.length} run valid; rancangan mengharapkan 5.`);
+  }
 }
 
 main();

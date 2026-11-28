@@ -1,26 +1,29 @@
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
+const TARGET_PARTICIPANTS = 68000n;
+const FIRST_SCANNABLE_ID = 20001n;
 
 async function main() {
   console.log('--- Reset Dataset ke Kondisi Awal k6 ---');
 
-  // 1. Hapus data registrasi transient yang dihasilkan oleh skrip 03-registrasi.js
+  // 1. Hapus seluruh registrasi k6 setelah baris seed, termasuk fase warm-up.
   const deletedRegistrations = await prisma.participant.deleteMany({
     where: {
       OR: [
+        { name: { startsWith: 'K6-' } },
         { name: { startsWith: 'Peserta VU' } },
         { nohp: { startsWith: '0812' } },
       ],
-      id: { gt: 24000n },
+      id: { gt: TARGET_PARTICIPANTS },
     },
   });
   console.log(`1. Menghapus ${deletedRegistrations.count} data peserta sementara hasil registrasi.`);
 
-  // 2. Kembalikan 4.000 peserta uji scan (id: 20001 - 24000) ke status belum presensi (scannedAt = null)
+  // 2. Reset semua token scan (20.001-68.000), tidak hanya batch lama 4.000.
   const resetScans = await prisma.participant.updateMany({
     where: {
-      id: { gte: 20001n, lte: 24000n },
+      id: { gte: FIRST_SCANNABLE_ID, lte: TARGET_PARTICIPANTS },
     },
     data: {
       scannedAt: null,
