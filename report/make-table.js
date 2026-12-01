@@ -19,7 +19,8 @@ function readResults() {
       try {
         const json = fs.readFileSync(path.join(RESULTS_DIR, file), 'utf8').replace(/^\uFEFF/, '');
         const value = JSON.parse(json);
-        return value.endpoint ? [value] : [];
+        if (!value.endpoint) return [];
+        return [{ ...value, _source_file: file, _source_mtime: fs.statSync(path.join(RESULTS_DIR, file)).mtimeMs }];
       } catch { return []; }
     });
 }
@@ -51,11 +52,38 @@ function grouped(entries) {
   return groups;
 }
 
+function resultTime(entry) {
+  const parsed = Date.parse(entry.finished_at || entry.started_at || '');
+  return Number.isFinite(parsed) ? parsed : entry._source_mtime || 0;
+}
+
+function combinationKey(entry) {
+  return [
+    entry.condition || '',
+    entry.system || entry.backend || '',
+    entry.endpoint || '',
+    entry.vus ?? '',
+    entry.run ?? entry.repeat ?? entry.run_id ?? '',
+  ].join('|');
+}
+
+function isValid(entry) {
+  return entry.valid === true && (entry.k6_exit_code === undefined || entry.k6_exit_code === 0);
+}
+
 function useLatestMatrix(entries) {
-  const withMatrix = entries.filter((entry) => entry.matrix_id);
-  if (!withMatrix.length) return entries;
-  const latest = withMatrix.reduce((value, entry) => String(entry.matrix_id) > String(value) ? entry.matrix_id : value, withMatrix[0].matrix_id);
-  return withMatrix.filter((entry) => entry.matrix_id === latest);
+  const latestValid = new Map();
+  const latestInvalid = new Map();
+  for (const entry of entries) {
+    const key = combinationKey(entry);
+    const target = isValid(entry) ? latestValid : latestInvalid;
+    const previous = target.get(key);
+    if (!previous || resultTime(entry) > resultTime(previous)) target.set(key, entry);
+  }
+  const invalid = [...latestInvalid.entries()]
+    .filter(([key]) => !latestValid.has(key))
+    .map(([, entry]) => entry);
+  return { valid: [...latestValid.values()], invalid };
 }
 
 function medianRows(groups, condition, system, endpoint, vus) {
@@ -67,12 +95,13 @@ function medianRows(groups, condition, system, endpoint, vus) {
 }
 
 function main() {
-  const entries = useLatestMatrix(readResults());
+  const selected = useLatestMatrix(readResults());
+  const entries = [...selected.valid, ...selected.invalid];
   if (!entries.length) {
     console.log(`Belum ada berkas hasil JSON pada ${RESULTS_DIR}`);
     return;
   }
-  const validEntries = entries.filter((entry) => entry.valid !== false && entry.k6_exit_code !== 99);
+  const validEntries = selected.valid;
   const groups = grouped(validEntries);
   const levels = [...new Set(entries.map((entry) => Number(entry.vus)).filter(Number.isFinite))].sort((a, b) => a - b);
 
@@ -112,7 +141,7 @@ function main() {
   fs.writeFileSync(path.join(RESULTS_DIR, 'curve-data.csv'), `${curve.join('\n')}\n`);
   console.log(`\nKurva tersimpan: ${path.join(RESULTS_DIR, 'curve-data.csv')}`);
 
-  const invalid = entries.filter((entry) => entry.valid === false || entry.k6_exit_code === 99);
+  const invalid = selected.invalid;
   const lawWarnings = [];
   for (const entry of validEntries) {
     const effectiveVus = Number(entry.throughput_rps) * Number(entry.duration_avg_ms) / 1000;

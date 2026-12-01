@@ -6,15 +6,22 @@ import * as path from 'path';
 const prisma = new PrismaClient();
 
 const TARGET_ACTIVITIES = 290;
-// Estimasi scan: 100 VU / 0,235 dtk x 90 dtk x margin 25% = 47.873 token.
-const TARGET_SCANNABLES = 48000;
-const TARGET_PARTICIPANTS = 68000;
+// 2x pool at 100 VU and ~530 req/s: 31,800 warm-up + 63,600 measure.
+const ESTIMATED_MAX_RPS = 530;
+const TOKEN_MARGIN_MULTIPLIER = 2;
+const WARMUP_SECONDS = 30;
+const MEASURE_SECONDS = 60;
+const WARMUP_SCANNABLES = Math.ceil(ESTIMATED_MAX_RPS * WARMUP_SECONDS * TOKEN_MARGIN_MULTIPLIER / 1000) * 1000;
+const MEASURE_SCANNABLES = Math.ceil(ESTIMATED_MAX_RPS * MEASURE_SECONDS * TOKEN_MARGIN_MULTIPLIER / 1000) * 1000;
+const TARGET_SCANNABLES = WARMUP_SCANNABLES + MEASURE_SCANNABLES;
+const TARGET_PARTICIPANTS = TARGET_SCANNABLES + 20000;
 const TARGET_SCANNED = 20000;
 const TARGET_USERS = 200;
 const BATCH_SIZE = 1000;
 
 async function main() {
   console.log('--- Mulai Seeding Dataset k6 ---');
+  console.log(`Pool scan (100 VU, estimasi ${ESTIMATED_MAX_RPS} req/s, margin ${TOKEN_MARGIN_MULTIPLIER}x): warm-up ${WARMUP_SCANNABLES.toLocaleString('id-ID')} + measure ${MEASURE_SCANNABLES.toLocaleString('id-ID')} = ${TARGET_SCANNABLES.toLocaleString('id-ID')} token.`);
   console.log(`Target: ${TARGET_ACTIVITIES} kegiatan, ${TARGET_PARTICIPANTS} peserta (${TARGET_SCANNED} presensi, ${TARGET_SCANNABLES} token scan), ${TARGET_USERS} akun beban + 1 akun setup`);
 
   // 1. Bersihkan data uji sebelumnya
@@ -111,7 +118,7 @@ async function main() {
   await prisma.activity.createMany({ data: activitiesData, skipDuplicates: true });
   fs.writeFileSync(path.join(dataDir, 'activities.json'), JSON.stringify(activitiesJsonData, null, 2));
 
-  // 5. Buat 68.000 peserta: 20.000 presensi dan 48.000 token scan sekali pakai.
+  // 5. Buat 116.000 peserta: 20.000 presensi dan 96.000 token scan sekali pakai.
   console.log(`5. Membuat ${TARGET_PARTICIPANTS} peserta secara batch...`);
   const scannablesJsonData: Array<{ activityId: number; participantId: number; qrCode: string }> = [];
 

@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
-const TARGET_PARTICIPANTS = 68000n;
+const TARGET_PARTICIPANTS = 116000n;
 const FIRST_SCANNABLE_ID = 20001n;
 
 async function main() {
@@ -20,7 +20,7 @@ async function main() {
   });
   console.log(`1. Menghapus ${deletedRegistrations.count} data peserta sementara hasil registrasi.`);
 
-  // 2. Reset semua token scan (20.001-68.000), tidak hanya batch lama 4.000.
+  // 2. Reset semua token scan (20.001-116.000), termasuk pool warm-up dan measure.
   const resetScans = await prisma.participant.updateMany({
     where: {
       id: { gte: FIRST_SCANNABLE_ID, lte: TARGET_PARTICIPANTS },

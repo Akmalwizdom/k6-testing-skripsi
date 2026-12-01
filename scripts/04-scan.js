@@ -2,23 +2,23 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import exec from 'k6/execution';
-import { BASE_URL, TARGET_SYSTEM, VUS } from '../config/env.js';
+import { BASE_URL, TARGET_SYSTEM } from '../config/env.js';
 import { getSetupToken } from '../lib/auth.js';
-import { scannables } from '../lib/data.js';
+import { scannables, SCANNABLE_TARGET } from '../lib/data.js';
 import { abortInvalidRun, recordResponse, requestParams, scenarioOptions } from '../lib/scenario.js';
 import { createSummaryHandler } from '../lib/summary.js';
 
 export const options = scenarioOptions();
-const WARMUP_TOKEN_COUNT = 16000;
-const MEASURE_TOKEN_COUNT = 32000;
+const WARMUP_TOKEN_COUNT = Math.ceil(SCANNABLE_TARGET / 3);
+const MEASURE_TOKEN_COUNT = SCANNABLE_TARGET - WARMUP_TOKEN_COUNT;
 export function setup() { return { token: getSetupToken() }; }
 
 function run(phase, data) {
   const poolStart = phase === 'warmup' ? 0 : WARMUP_TOKEN_COUNT;
   const poolLength = phase === 'warmup' ? WARMUP_TOKEN_COUNT : MEASURE_TOKEN_COUNT;
-  const poolIndex = (__ITER * VUS) + (__VU - 1);
+  const poolIndex = exec.scenario.iterationInTest;
   if (scannables.length < WARMUP_TOKEN_COUNT + MEASURE_TOKEN_COUNT || poolIndex >= poolLength) {
-    const reason = `QR scan pool exhausted: phase=${phase}, VU=${__VU}, iteration=${__ITER}, available=${scannables.length}`;
+    const reason = `QR scan pool exhausted: phase=${phase}, VU=${__VU}, iteration=${poolIndex}, available=${scannables.length}`;
     abortInvalidRun(reason);
     exec.test.abort(reason);
     return;

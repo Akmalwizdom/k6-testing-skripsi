@@ -23,6 +23,7 @@ export const BASE_URL = __ENV.BASE_URL || DEFAULT_URLS[TARGET_SYSTEM] || DEFAULT
 export const VUS = Number(__ENV.VUS) || 25;
 export const DURATION = __ENV.DURATION || '60s';
 export const WARMUP_DURATION = __ENV.WARMUP_DURATION || '30s';
+export const WARMUP_GRACEFUL_STOP = __ENV.WARMUP_GRACEFUL_STOP || '30s';
 export const RUN_ID = Number(__ENV.RUN_ID) || 1;
 export const REPEAT = Number(__ENV.REPEAT) || RUN_ID;
 export const MATRIX_ID = __ENV.MATRIX_ID || 'manual';
@@ -38,12 +39,19 @@ export const THRESHOLD_P95_MS = __ENV.THRESHOLD_P95_MS ? Number(__ENV.THRESHOLD_
 export const THRESHOLD_FAIL_RATE = __ENV.THRESHOLD_FAIL_RATE ? Number(__ENV.THRESHOLD_FAIL_RATE) : null;
 
 export function buildThresholds() {
-  const thresholds = {};
+  // No-op thresholds force measure-only native submetrics to appear in summaries.
+  // http_req_failed is a Rate and supports `rate`, not the Trend aggregation `max`.
+  const thresholds = {
+    'http_reqs{phase:warmup}': ['count>=0'],
+    'http_reqs{phase:measure}': ['count>=0'],
+    'http_req_duration{phase:measure,expected_response:true}': ['max>=0'],
+    'http_req_failed{phase:measure}': ['rate>=0'],
+  };
   if (THRESHOLD_P95_MS !== null) {
-    thresholds['http_req_duration{phase:measure,expected_response:true}'] = [`p(95)<${THRESHOLD_P95_MS}`];
+    thresholds['http_req_duration{phase:measure,expected_response:true}'].push(`p(95)<${THRESHOLD_P95_MS}`);
   }
   if (THRESHOLD_FAIL_RATE !== null) {
-    thresholds['http_req_failed{phase:measure}'] = [`rate<${THRESHOLD_FAIL_RATE}`];
+    thresholds['http_req_failed{phase:measure}'].push(`rate<${THRESHOLD_FAIL_RATE}`);
   }
   return thresholds;
 }
@@ -56,3 +64,14 @@ export const SETUP_CREDENTIALS = {
 
 // Fallback token if passed directly via CLI
 export const AUTH_TOKEN = __ENV.AUTH_TOKEN || null;
+
+function durationSeconds(value) {
+  const match = String(value).match(/^(\d+(?:\.\d+)?)(ms|s|m)$/);
+  if (!match) throw new Error(`Durasi k6 tidak didukung: ${value}`);
+  const amount = Number(match[1]);
+  if (match[2] === 'ms') return amount / 1000;
+  if (match[2] === 'm') return amount * 60;
+  return amount;
+}
+
+export const MEASURE_START_TIME = `${durationSeconds(WARMUP_DURATION) + durationSeconds(WARMUP_GRACEFUL_STOP)}s`;

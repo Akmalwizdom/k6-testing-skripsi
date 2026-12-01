@@ -4,8 +4,8 @@ const prisma = new PrismaClient();
 const EXPECTED_ACTIVITIES = 290;
 const EXPECTED_LOAD_USERS = 200;
 const FIRST_SCAN_ID = 20001n;
-const LAST_SCAN_ID = 68000n;
-const EXPECTED_SCANNABLES = 48000;
+const LAST_SCAN_ID = 116000n;
+const EXPECTED_SCANNABLES = 96000;
 
 async function main() {
   const [activities, participants, unscanned, users, setupUser, organization] = await Promise.all([
@@ -24,7 +24,7 @@ async function main() {
   if (!setupUser) problems.push('akun setup k6_setup@komdigi.com tidak ditemukan');
   if (!organization) problems.push('organisasi ID 1 tidak ditemukan');
   if (problems.length) throw new Error(`Dataset k6 belum siap: ${problems.join('; ')}`);
-  console.log('Dataset k6 tervalidasi: 290 kegiatan, 48.000 token scan belum terpakai, 200 akun beban, akun setup dan organisasi tersedia.');
+  console.log('Dataset k6 tervalidasi: 290 kegiatan, 96.000 token scan belum terpakai, 200 akun beban, akun setup dan organisasi tersedia.');
 }
 
 main().catch((error) => {

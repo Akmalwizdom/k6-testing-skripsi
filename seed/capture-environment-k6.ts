@@ -59,7 +59,9 @@ async function main() {
     row_counts: counts,
     indexes: indexRows,
   };
-  fs.writeFileSync(environmentPath, JSON.stringify(environment, null, 2));
+  fs.writeFileSync(environmentPath, JSON.stringify(environment, (_key, value) => (
+    typeof value === 'bigint' ? value.toString() : value
+  ), 2));
   console.log(`Metadata lingkungan tersimpan: ${environmentPath} (${condition})`);
 }
 
